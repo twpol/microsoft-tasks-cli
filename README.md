@@ -30,6 +30,11 @@ MicrosoftTasksCLI [options]
 
   Action: show all To Dos/Tasks in a list.
 
+- `--include-creation-date`
+
+  With `--tasks`, include the creation date when available. Console output adds
+  `(created 2024-01-15)` and Markdown adds `[created:: 2024-01-15]` to the task line.
+
 - `--create-task`
 
   Action: create a new To Do/Task.

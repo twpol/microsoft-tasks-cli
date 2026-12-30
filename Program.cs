@@ -28,7 +28,8 @@ class Program
     /// <param name="important">Specify that the task is important</param>
     /// <param name="complete">Specify that the task is completed</param>
     /// <param name="output">Specify the output format</param>
-    static async System.Threading.Tasks.Task Main(FileInfo? config = null, bool lists = false, bool tasks = false, bool createTask = false, string list = "", string? key = null, string? name = null, string? body = null, bool? important = null, bool? complete = null, OutputFormat output = OutputFormat.Console)
+    /// <param name="includeCreationDate">Show each task's creation date with --tasks</param>
+    static async System.Threading.Tasks.Task Main(FileInfo? config = null, bool lists = false, bool tasks = false, bool createTask = false, string list = "", string? key = null, string? name = null, string? body = null, bool? important = null, bool? complete = null, OutputFormat output = OutputFormat.Console, bool includeCreationDate = false)
     {
         config ??= new FileInfo("config.json");
         List = list;
@@ -39,7 +40,7 @@ class Program
         }
         else if (tasks)
         {
-            await Tasks(LoadConfiguration(config));
+            await Tasks(LoadConfiguration(config), includeCreationDate);
         }
         else if (createTask)
         {
@@ -86,7 +87,7 @@ class Program
         }
     }
 
-    static async System.Threading.Tasks.Task Tasks(IConfigurationRoot config)
+    static async System.Threading.Tasks.Task Tasks(IConfigurationRoot config, bool includeCreationDate)
     {
         var service = GetExchange(config);
         var list = await GetList(service);
@@ -95,15 +96,17 @@ class Program
             Console.WriteLine($"# {list.DisplayName}");
             Console.WriteLine();
         }
+        var properties = new PropertySet(TaskSchema.Subject, TaskSchema.Body, TaskSchema.Importance, TaskSchema.IsComplete, TaskSchema.CompleteDate);
+        if (includeCreationDate) properties.Add(TaskSchema.DateTimeCreated);
         var view = new ItemView(1000) { PropertySet = PropertySet.IdOnly };
         while (true)
         {
             var tasks = await Retry("get tasks", () => list.FindItems(view));
             if (!tasks.Any()) break;
-            await service.LoadPropertiesForItems(tasks, new PropertySet(TaskSchema.Subject, TaskSchema.Body, TaskSchema.Importance, TaskSchema.IsComplete, TaskSchema.CompleteDate));
+            await service.LoadPropertiesForItems(tasks, properties);
             foreach (var task in tasks)
             {
-                Console.WriteLine(FormatTask(task));
+                Console.WriteLine(FormatTask(task, includeCreationDate));
             }
             if (!tasks.NextPageOffset.HasValue) break;
             view.Offset = tasks.NextPageOffset.Value;
@@ -195,25 +198,28 @@ class Program
         };
     }
 
-    static string FormatTask(Item item)
+    static string FormatTask(Item item, bool includeCreationDate)
     {
         if (item is not Task task) return "";
+        DateTime? created = includeCreationDate && task.TryGetProperty(TaskSchema.DateTimeCreated, out DateTime date) ? date : null;
         return Output switch
         {
-            OutputFormat.Console => FormatTaskConsole(task),
-            OutputFormat.Markdown => FormatTaskMarkdown(task),
+            OutputFormat.Console => FormatTaskConsole(task, created),
+            OutputFormat.Markdown => FormatTaskMarkdown(task, created),
             _ => throw new InvalidOperationException($"Unknown output format: {Output}"),
         };
     }
 
-    static string FormatTaskConsole(Task task)
+    static string FormatTaskConsole(Task task, DateTime? created = null)
     {
-        return $"[{(task.IsComplete ? "X" : " ")}] {(task.Importance == Importance.High ? "*" : " ")} {task.Subject}{(task.IsComplete ? $" (completion {task.CompleteDate:yyyy-MM-dd})" : "")}";
+        var creation = created.HasValue ? $" (created {created:yyyy-MM-dd})" : "";
+        return $"[{(task.IsComplete ? "X" : " ")}] {(task.Importance == Importance.High ? "*" : " ")} {task.Subject}{creation}{(task.IsComplete ? $" (completion {task.CompleteDate:yyyy-MM-dd})" : "")}";
     }
 
-    static string FormatTaskMarkdown(Task task)
+    static string FormatTaskMarkdown(Task task, DateTime? created)
     {
-        return String.Join("\n  ", Split("\n", task.Body.ToString()).Prepend($"- [{(task.IsComplete ? "X" : " ")}] {task.Subject}{(task.Importance == Importance.High ? " [important:: true]" : "")}{(task.IsComplete ? $" [completion:: {task.CompleteDate:yyyy-MM-dd}]" : "")}"));
+        var creation = created.HasValue ? $" [created:: {created:yyyy-MM-dd}]" : "";
+        return String.Join("\n  ", Split("\n", task.Body.ToString()).Prepend($"- [{(task.IsComplete ? "X" : " ")}] {task.Subject}{(task.Importance == Importance.High ? " [important:: true]" : "")}{creation}{(task.IsComplete ? $" [completion:: {task.CompleteDate:yyyy-MM-dd}]" : "")}"));
     }
 
     static string[] Split(string separator, string text)
